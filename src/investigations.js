@@ -994,7 +994,7 @@
             ? clone(previous)
             : {
                 schema: 1,
-                tool_version: "0.12.0",
+                tool_version: "0.13.0",
                 generated: new Date().toISOString(),
                 host: clone(host()),
                 ticket: ticket || null,

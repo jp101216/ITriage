@@ -1,4 +1,4 @@
-/* ITriage frontend logic — v0.12.0.
+/* ITriage frontend logic — v0.13.0.
  *
  * Two views over the same engine:
  *   • Technician: the HUD console (red by default, eight more themes in the
@@ -19,7 +19,7 @@
   "use strict";
 
   const isTauri = !!(window.__TAURI__ && window.__TAURI__.core);
-  const VERSION = "v0.12.0";
+  const VERSION = "v0.13.0";
 
   /* ----------------------------- icons ----------------------------- */
   const sv = (body, extra) =>
@@ -638,6 +638,21 @@
       F("ASR rule: Block JavaScript or VBScript from launching downloaded executable content · invoice.js", "audit mode: would have blocked it once · last 2d ago", "info",
         "Blocked: C:\\Users\\jparker\\Downloads\\invoice.js · At 2026-11-08T09:14:02Z UTC", { metric: M(1, "blocks") }),
       F("Coverage", "Up to 300 events from each log. A block shows here only if the policy logs it, and a third-party antivirus or app-control product keeps its own records."),
+    ]),
+    // The sample PC runs 24H2 and the preview runs unelevated. Microsoft lists
+    // CLFS logfile authentication for 25H2 and later, so both read as they
+    // would there.
+    "sec.signdrop": R("sec.signdrop", "SignDrop exposure", "security", "Not in scope: this Windows build doesn't have CLFS logfile authentication", 60, [
+      F("CLFS logfile authentication", "not on this Windows build", "ok",
+        "SignDrop needs CLFS logfile authentication, which Microsoft lists for Windows 11 25H2 and later and Windows Server 2025. Nothing to do for SignDrop here; the monthly updates cover the older CLFS flaws."),
+      F("Windows", "24H2 (build 26100.2314)"),
+    ]),
+    "sec.signdrop-hunt": R("sec.signdrop-hunt", "SignDrop hunt", "security", "No signs of SignDrop in what could be read", 930, [
+      F("The ink folder", "no hid.dll or CLFS authentication file", "ok",
+        "The public code deletes its DLL afterwards, so an empty folder doesn't clear the PC on its own; the events below are what last."),
+      F("SYSTEM consoles", "not checked: which programs run as SYSTEM can only be seen as administrator"),
+      F("Coverage", "Not running as administrator: other people's temp folders, the Security and Sysmon logs, and programs running as SYSTEM can't be read. Run elevated for the full hunt."),
+      F("Coverage", "Sysmon isn't installed, or its log needs administrator rights. Without it (or an EDR), the ink-folder write can't be seen after the exploit deletes its DLL. detections/signdrop has a Sysmon config for these events."),
     ]),
     "site.apps": R("site.apps", "Required & clinical apps", "site", "1 of 2 required apps missing or out of date", 140, [
       F("Citrix Workspace", "23.11.1.45 · needs 24.2 or later", "warning", "Citrix Workspace 2311"),
@@ -4242,7 +4257,7 @@
       }),
       // The preview has no release to compare with; ?update=1 shows the tag.
       checkUpdate: async () => (/[?&]update=1\b/.test(location.search)
-        ? { current: VERSION.slice(1), latest: "0.12.0", url: "https://github.com/jp101216/ITriage/releases/tag/v0.12.0", newer: true }
+        ? { current: VERSION.slice(1), latest: "0.13.0", url: "https://github.com/jp101216/ITriage/releases/tag/v0.13.0", newer: true }
         : null),
       openLink: async (url) => toast("Preview: this opens " + url),
       openHistoryFolder: async () => toast("Preview: this opens " + HIST_DIR.replace(/\\$/, "")),
