@@ -62,6 +62,17 @@ jobs:
         working-directory: guard
         run: msbuild sdguard.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /m /nologo /v:minimal
 
+      - name: Check the INF (infverif)
+        working-directory: guard
+        shell: pwsh
+        run: |
+          $tools = Get-ChildItem packages, "${env:ProgramFiles(x86)}\Windows Kits\10\bin", "${env:ProgramFiles(x86)}\Windows Kits\10\Tools" -Recurse -Include infverif.exe, stampinf.exe, inf2cat.exe -ErrorAction SilentlyContinue
+          $tools | ForEach-Object { $_.FullName }
+          $infverif = $tools | Where-Object { $_.Name -eq 'infverif.exe' -and $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $infverif) { Write-Warning "infverif.exe not found; skipping the INF check"; exit 0 }
+          & $infverif.FullName /w /v sdguard.inf
+          if ($LASTEXITCODE -ne 0) { throw "infverif reported problems ($LASTEXITCODE)" }
+
       - name: Check the install scripts parse
         shell: pwsh
         run: |

@@ -77,9 +77,11 @@
     <ResourceCompile Include="src\sdguard.rc" />
     <ClInclude Include="src\decision.h" />
   </ItemGroup>
+  <!-- sdguard.inf isn't an <Inf> item: the WDK's stampinf/inf2cat steps don't
+       find their tools in the NuGet layout. CI checks it with infverif instead,
+       and the lab install (scripts\Install-SdGuard.ps1) doesn't use it. -->
   <ItemGroup>
-    <Inf Include="sdguard.inf" />
-    <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver'" />
+    <None Include="sdguard.inf" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
