@@ -8,6 +8,8 @@
     <SdgKitVersion>10.0.26100.2454</SdgKitVersion>
     <SdgPackages>$(MSBuildThisFileDirectory)packages\</SdgPackages>
   </PropertyGroup>
-  <Import Project="$(SdgPackages)Microsoft.Windows.WDK.x64.$(SdgKitVersion)\build\native\Microsoft.Windows.WDK.x64.props" Condition="'$(Platform)' == 'x64'" />
+  <!-- The SDK's headers and tools (WindowsSdkDir), then its x64 libraries, then the WDK. -->
+  <Import Project="$(SdgPackages)Microsoft.Windows.SDK.CPP.$(SdgKitVersion)\build\native\Microsoft.Windows.SDK.cpp.props" />
   <Import Project="$(SdgPackages)Microsoft.Windows.SDK.CPP.x64.$(SdgKitVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props" Condition="'$(Platform)' == 'x64'" />
+  <Import Project="$(SdgPackages)Microsoft.Windows.WDK.x64.$(SdgKitVersion)\build\native\Microsoft.Windows.WDK.x64.props" Condition="'$(Platform)' == 'x64'" />
 </Project>

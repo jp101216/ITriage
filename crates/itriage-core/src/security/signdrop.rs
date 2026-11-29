@@ -21,7 +21,9 @@
 //!   once the exploit finishes, so the events are the evidence that lasts.
 //!
 //! Sigma rules and a Sysmon config for the same events are in
-//! `detections/signdrop/`.
+//! `detections/signdrop/`. SignDrop Guard (`guard/`, sdguard.sys) is a
+//! minifilter that refuses the write itself; the exposure check reports
+//! whether it's loaded and in which mode, and the hunt reads its events.
 
 use crate::model::{Category, Finding, ModuleInfo, Output, Severity};
 use crate::module::{RunContext, TriageModule};
@@ -71,9 +73,9 @@ impl TriageModule for SignDropExposure {
 
     #[cfg(windows)]
     fn execute(&self, ctx: &RunContext) -> Result<Output, String> {
-        let (clfs, build, defender) = read_exposure();
-        ctx.log(format!("CLFS authentication: {clfs:?}; Windows {}", build.label()));
-        Ok(exposure(clfs, &build, &fix_status(FIXES, &build), defender))
+        let (clfs, build, defender, guard) = read_exposure();
+        ctx.log(format!("CLFS authentication: {clfs:?}; Windows {}; SignDrop Guard: {guard:?}", build.label()));
+        Ok(exposure(clfs, &build, &fix_status(FIXES, &build), defender, guard))
     }
 
     #[cfg(not(windows))]
@@ -130,6 +132,54 @@ pub enum FixStatus {
     UnknownBuild,
 }
 
+/// SignDrop Guard's service name.
+pub const GUARD_SERVICE: &str = "sdguard";
+
+/// SignDrop Guard (sdguard.sys), the minifilter in `guard/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guard {
+    NotInstalled,
+    /// Installed; `loaded` is whether Filter Manager has it running, `mode`
+    /// its `Parameters\Mode` value.
+    Installed { loaded: bool, mode: Option<u32> },
+}
+
+impl Guard {
+    /// The mode the driver acts on: unknown values audit, as in decision.c.
+    pub fn effective_mode(mode: Option<u32>) -> u32 {
+        mode.filter(|m| *m <= 2).unwrap_or(0)
+    }
+
+    /// Loaded and blocking at least the ink-folder rule.
+    pub fn enforcing(self) -> bool {
+        matches!(self, Guard::Installed { loaded: true, mode } if Guard::effective_mode(mode) >= 1)
+    }
+}
+
+const LABEL_GUARD: &str = "SignDrop Guard";
+
+fn guard_finding(guard: Guard) -> Finding {
+    match guard {
+        Guard::NotInstalled => Finding::info(LABEL_GUARD, "not installed").with_detail(
+            "A minifilter in ITriage's guard/ folder that refuses the file write SignDrop depends on, without turning CLFS authentication off. Lab builds only so far: it isn't production-signed, so it loads only with test signing on.",
+        ),
+        Guard::Installed { loaded: false, .. } => Finding::warn(LABEL_GUARD, "installed, but not loaded").with_detail(
+            "Nothing is being blocked. Load it as administrator: fltmc load sdguard. Its System log events (source sdguard, ID 103) say when it was unloaded.",
+        ),
+        Guard::Installed { loaded: true, mode } => match Guard::effective_mode(mode) {
+            2 => Finding::ok(LABEL_GUARD, "loaded, blocking both rules (Mode 2)").with_detail(
+                "Blocks DLLs written to the ink folder (the public chain) and kernel-mode writes that would leave a user-owned or user-writable file in System32, Program Files and the like (variants).",
+            ),
+            1 => Finding::ok(LABEL_GUARD, "loaded, blocking the public chain (Mode 1)").with_detail(
+                "Blocks DLLs written to the ink folder; the broader rule for variants only logs. Mode 2 blocks both once audit mode has shown no false positives here.",
+            ),
+            _ => Finding::info(LABEL_GUARD, "loaded, in audit mode: logging, not blocking").with_detail(
+                "Set HKLM\\SYSTEM\\CurrentControlSet\\Services\\sdguard\\Parameters\\Mode to 1 and reload it (fltmc unload sdguard, fltmc load sdguard) to block the public chain.",
+            ),
+        },
+    }
+}
+
 pub fn fix_status(fixes: &[Fix], build: &Build) -> FixStatus {
     if fixes.is_empty() {
         return FixStatus::NoneKnown;
@@ -148,8 +198,9 @@ pub fn fix_status(fixes: &[Fix], build: &Build) -> FixStatus {
 }
 
 /// The exposure verdict, from what was read.
-pub fn exposure(clfs: Clfs, build: &Build, fix: &FixStatus, defender: Option<bool>) -> Output {
+pub fn exposure(clfs: Clfs, build: &Build, fix: &FixStatus, defender: Option<bool>, guard: Option<Guard>) -> Output {
     let mut out = Vec::new();
+    let guarded = guard.is_some_and(Guard::enforcing);
     let in_scope = matches!(clfs, Clfs::Mode(Some(0 | 1)));
     let fixed = matches!(fix, FixStatus::Installed(_));
 
@@ -169,6 +220,7 @@ pub fn exposure(clfs: Clfs, build: &Build, fix: &FixStatus, defender: Option<boo
             match fix {
                 FixStatus::Installed(kb) => format!("Fixed: {kb} is installed"),
                 FixStatus::Missing(kb) => format!("In scope for SignDrop, and {kb}, which fixes it, isn't installed"),
+                _ if guarded => "In scope for SignDrop, with no Microsoft fix; SignDrop Guard is blocking the public chain".to_string(),
                 _ => format!("In scope for SignDrop: CLFS authentication is in {name} mode and there's no Microsoft fix"),
             }
         }
@@ -212,17 +264,22 @@ pub fn exposure(clfs: Clfs, build: &Build, fix: &FixStatus, defender: Option<boo
             )),
             None => {}
         }
+        if let Some(g) = guard {
+            out.push(guard_finding(g));
+        }
         if !fixed {
             out.push(Finding::info("What to do", "leave the mitigation on, hunt, and record the next attempt").with_detail(
-                "Leave CLFS authentication on. Run SignDrop hunt (sec.signdrop-hunt) to look for signs it was used, add the Sysmon config and Sigma rules from detections/signdrop so the next attempt is recorded, and stop untrusted programs running (App Control for Business or AppLocker): SignDrop needs to run its own program first. Install Microsoft's fix when it ships.",
+                "Leave CLFS authentication on. Run SignDrop hunt (sec.signdrop-hunt) to look for signs it was used, add the Sysmon config and Sigma rules from detections/signdrop so the next attempt is recorded, and stop untrusted programs running (App Control for Business or AppLocker): SignDrop needs to run its own program first. On lab machines, SignDrop Guard (guard/) blocks the write itself. Install Microsoft's fix when it ships.",
             ));
         }
+    } else if let Some(g @ Guard::Installed { .. }) = guard {
+        out.push(guard_finding(g));
     }
     Output::new(summary, out)
 }
 
 #[cfg(windows)]
-fn read_exposure() -> (Clfs, Build, Option<bool>) {
+fn read_exposure() -> (Clfs, Build, Option<bool>, Option<Guard>) {
     use crate::win::registry::{key_exists, read_dword, read_string, HKLM};
     const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let clfs = if key_exists(HKLM, CLFS_KEY) {
@@ -236,7 +293,15 @@ fn read_exposure() -> (Clfs, Build, Option<bool>) {
         ubr: read_dword(HKLM, NT, "UBR"),
     };
     let defender = Some(crate::win::session::running_in("MsMpEng.exe", None));
-    (clfs, build, defender)
+    let guard = match crate::win::scm::query(GUARD_SERVICE) {
+        Ok(None) => Some(Guard::NotInstalled),
+        Ok(Some(state)) => Some(Guard::Installed {
+            loaded: state.running,
+            mode: read_dword(HKLM, &format!(r"SYSTEM\CurrentControlSet\Services\{GUARD_SERVICE}\Parameters"), "Mode"),
+        }),
+        Err(_) => None,
+    };
+    (clfs, build, defender, guard)
 }
 
 // --------------------------------------------------------------------- hunt
@@ -297,6 +362,8 @@ pub enum Source {
     Sysmon,
     Security,
     Defender,
+    /// SignDrop Guard's entries in the System log.
+    Guard,
 }
 
 impl Source {
@@ -305,6 +372,7 @@ impl Source {
             Source::Sysmon => "Sysmon",
             Source::Security => "Security log",
             Source::Defender => "Defender",
+            Source::Guard => "SignDrop Guard",
         }
     }
 }
@@ -549,7 +617,55 @@ pub fn judge(e: &HuntEvent) -> Option<Hit> {
             "a lead, not proof",
             "SignDrop's code calls Defender's signature-update interface with a path it controls, which can show as a failed update. A PC that was offline fails updates too.",
         )),
+        (Source::Guard, 101 | 102) => Some(guard_hit(e)),
+        (Source::Guard, 103) => Some(Hit::new(
+            Severity::Warning,
+            format!("{src} was unloaded"),
+            "a lead, not proof",
+            "An administrator, or something already running as SYSTEM, unloaded the filter; nothing was blocked until it was loaded again. Check it was planned.",
+        )),
         _ => None,
+    }
+}
+
+/// A SignDrop Guard decision (101 audit, 102 blocked). The event's strings
+/// are the rule, the file (its end, when long) and the process; they're
+/// found by what they look like, so the driver's name in front doesn't
+/// matter.
+fn guard_hit(e: &HuntEvent) -> Hit {
+    let values: Vec<&str> = e.data.iter().map(|(_, v)| v.as_str()).collect();
+    let rule = values.iter().copied().find(|v| *v == "ink-dll" || *v == "untrusted-sd").unwrap_or("");
+    let file = values.iter().copied().find(|v| v.contains('\\') && !v.starts_with("\\Driver\\")).unwrap_or("");
+    let process = values.iter().copied().rev().find(|v| v.to_ascii_lowercase().ends_with(".exe")).unwrap_or("an unknown program");
+    let blocked = e.id == 102;
+    let name = if file.is_empty() { "a file".to_string() } else { file_name(file) };
+    let value = format!("{name} by {process}");
+    let detail = |what: &str| format!("File: {file} · Process: {process} · {what}");
+    match (rule, blocked) {
+        ("ink-dll", true) => Hit::new(
+            Severity::Critical,
+            "SignDrop Guard blocked a DLL written to the ink folder",
+            value,
+            detail("The guard stopped it, but this is the SignDrop chain or something built like it, run on this PC. Find how that program got here, and who was signed in. ATT&CK T1068, T1574.001."),
+        ),
+        ("ink-dll", false) => Hit::new(
+            Severity::Critical,
+            "SignDrop Guard (audit mode) saw a DLL written to the ink folder",
+            value,
+            detail("Audit mode only logs, so this write went through: treat the PC as compromised if a SYSTEM console followed. Windows servicing is exempt, so this wasn't an update. ATT&CK T1068, T1574.001."),
+        ),
+        (_, true) => Hit::new(
+            Severity::Warning,
+            "SignDrop Guard blocked a user-owned file in a protected folder",
+            value,
+            detail("A kernel-mode write that would have left this file owned by, or writable by, an account that isn't an administrator. That's what a SignDrop variant does; check it isn't a driver doing something legitimate before trusting the block."),
+        ),
+        (_, false) => Hit::new(
+            Severity::Warning,
+            "SignDrop Guard (audit mode) saw a user-owned file in a protected folder",
+            value,
+            detail("A kernel-mode write left this file owned by, or writable by, an account that isn't an administrator. A SignDrop variant does this; so might a driver. Look at the file and what made it."),
+        ),
     }
 }
 
@@ -714,6 +830,9 @@ const Q_FILES: &str =
 const Q_SECURITY_CONSENT_CHILD: &str = r"*[System[EventID=4688 and TimeCreated[timediff(@SystemTime) <= 2592000000]]] and *[EventData[Data[@Name='ParentProcessName']='C:\Windows\System32\consent.exe']]";
 #[cfg(windows)]
 const Q_DEFENDER: &str = "*[System[(EventID=1006 or EventID=1007 or EventID=1015 or EventID=1116 or EventID=1117 or EventID=2001 or EventID=5001 or EventID=5013) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]";
+
+#[cfg(windows)]
+const Q_GUARD: &str = "*[System[Provider[@Name='sdguard'] and (EventID=101 or EventID=102 or EventID=103) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]";
 
 /// Newest Sysmon file events read; enough for days on most PCs.
 #[cfg(windows)]
@@ -887,6 +1006,8 @@ fn events(hunt: &mut Hunt) {
     let files = read(Source::Sysmon, SYSMON, Q_FILES, FILE_EVENTS);
     let security = read(Source::Security, "Security", Q_SECURITY_CONSENT_CHILD, 200);
     let defender = read(Source::Defender, DEFENDER, Q_DEFENDER, 500);
+    // No entries is the normal answer, including where the guard isn't installed.
+    let _ = read(Source::Guard, "System", Q_GUARD, 200);
 
     if child.is_err() && loads.is_err() && files.is_err() {
         hunt.gaps.push("Sysmon isn't installed, or its log needs administrator rights. Without it (or an EDR), the ink-folder write can't be seen after the exploit deletes its DLL. detections/signdrop has a Sysmon config for these events.".into());
@@ -927,7 +1048,7 @@ mod tests {
         let b = build(26200, 7171);
         let none = FixStatus::NoneKnown;
 
-        let enforced = exposure(Clfs::Mode(Some(0)), &b, &none, Some(true));
+        let enforced = exposure(Clfs::Mode(Some(0)), &b, &none, Some(true), None);
         assert!(enforced.summary.starts_with("In scope") && enforced.summary.contains("enforcement"), "{}", enforced.summary);
         assert_eq!(by(&enforced, LABEL_CLFS).severity, Severity::Warning);
         assert_eq!(by(&enforced, LABEL_FIX).value, "none known");
@@ -935,23 +1056,23 @@ mod tests {
         assert!(by(&enforced, "What to do").detail.as_deref().unwrap().contains("sec.signdrop-hunt"));
         assert_eq!(by(&enforced, "Microsoft Defender").value, "running");
 
-        let learning = exposure(Clfs::Mode(Some(1)), &b, &none, Some(false));
+        let learning = exposure(Clfs::Mode(Some(1)), &b, &none, Some(false), None);
         assert!(learning.summary.contains("learning"));
         assert!(by(&learning, "Microsoft Defender").detail.as_deref().unwrap().contains("fails here as written"));
 
         for mode in [2, 3] {
-            let off = exposure(Clfs::Mode(Some(mode)), &b, &none, Some(true));
+            let off = exposure(Clfs::Mode(Some(mode)), &b, &none, Some(true), None);
             assert!(off.summary.starts_with("Not in scope") && off.summary.contains("off"));
             assert_eq!(by(&off, LABEL_CLFS).severity, Severity::Warning, "protection off is still worth a look");
             assert!(off.findings.iter().all(|f| f.label != LABEL_FIX && f.label != "What to do"));
         }
 
-        let absent = exposure(Clfs::Absent, &b, &none, Some(true));
+        let absent = exposure(Clfs::Absent, &b, &none, Some(true), None);
         assert_eq!(by(&absent, LABEL_CLFS).severity, Severity::Ok);
         assert!(absent.findings.iter().all(|f| f.severity != Severity::Warning));
 
-        assert_eq!(by(&exposure(Clfs::Mode(Some(9)), &b, &none, None), LABEL_CLFS).severity, Severity::Info);
-        assert_eq!(by(&exposure(Clfs::Mode(None), &b, &none, None), LABEL_CLFS).severity, Severity::Info);
+        assert_eq!(by(&exposure(Clfs::Mode(Some(9)), &b, &none, None, None), LABEL_CLFS).severity, Severity::Info);
+        assert_eq!(by(&exposure(Clfs::Mode(None), &b, &none, None, None), LABEL_CLFS).severity, Severity::Info);
         assert_eq!(by(&absent, "Windows").value, "25H2 (build 26200.7171)");
     }
 
@@ -965,10 +1086,10 @@ mod tests {
         assert_eq!(fix_status(&fixes, &Build::default()), FixStatus::UnknownBuild);
         assert!(FIXES.is_empty(), "no fix existed when this was written; update STATUS_AS_OF with the list");
 
-        let fixed = exposure(Clfs::Mode(Some(0)), &build(26200, 7300), &FixStatus::Installed("KB5099999"), Some(true));
+        let fixed = exposure(Clfs::Mode(Some(0)), &build(26200, 7300), &FixStatus::Installed("KB5099999"), Some(true), None);
         assert!(fixed.summary.starts_with("Fixed"));
         assert!(fixed.findings.iter().all(|f| f.severity != Severity::Warning && f.severity != Severity::Critical));
-        let missing = exposure(Clfs::Mode(Some(0)), &build(26200, 1), &FixStatus::Missing("KB5099999"), Some(true));
+        let missing = exposure(Clfs::Mode(Some(0)), &build(26200, 1), &FixStatus::Missing("KB5099999"), Some(true), None);
         assert_eq!(by(&missing, LABEL_FIX).severity, Severity::Critical);
     }
 
@@ -1129,6 +1250,87 @@ mod tests {
         assert_eq!(out.summary, "2 signs SignDrop was used on this PC");
         assert_eq!(out.findings[0].label, "In the ink folder: hid.dll");
         assert!(out.findings[0].detail.as_deref().unwrap().contains("Don't delete it"));
+    }
+
+    #[test]
+    fn the_guard_changes_the_story_not_the_scope() {
+        let b = build(26200, 7171);
+        let none = FixStatus::NoneKnown;
+        let at = |g: Guard| exposure(Clfs::Mode(Some(0)), &b, &none, Some(true), Some(g));
+
+        let missing = at(Guard::NotInstalled);
+        assert_eq!(by(&missing, LABEL_GUARD).value, "not installed");
+        assert!(missing.summary.contains("there's no Microsoft fix"));
+
+        let unloaded = at(Guard::Installed { loaded: false, mode: Some(1) });
+        assert_eq!(by(&unloaded, LABEL_GUARD).severity, Severity::Warning);
+
+        let audit = at(Guard::Installed { loaded: true, mode: Some(0) });
+        assert_eq!(by(&audit, LABEL_GUARD).severity, Severity::Info);
+        assert!(by(&audit, LABEL_GUARD).value.contains("audit"));
+        assert!(!audit.summary.contains("blocking"));
+
+        let ink = at(Guard::Installed { loaded: true, mode: Some(1) });
+        assert_eq!(by(&ink, LABEL_GUARD).severity, Severity::Ok);
+        assert!(ink.summary.contains("SignDrop Guard is blocking the public chain"), "{}", ink.summary);
+        assert_eq!(by(&ink, LABEL_CLFS).severity, Severity::Warning, "still unpatched: the guard isn't the fix");
+
+        assert!(by(&at(Guard::Installed { loaded: true, mode: Some(2) }), LABEL_GUARD).value.contains("both rules"));
+        // An unknown mode audits, exactly as the driver does.
+        let typo = at(Guard::Installed { loaded: true, mode: Some(7) });
+        assert!(by(&typo, LABEL_GUARD).value.contains("audit") && !Guard::Installed { loaded: true, mode: Some(7) }.enforcing());
+
+        // Out of scope: an installed guard is still reported, an absent one isn't.
+        let off = exposure(Clfs::Absent, &b, &none, None, Some(Guard::Installed { loaded: true, mode: Some(1) }));
+        assert!(off.findings.iter().any(|f| f.label == LABEL_GUARD));
+        let off = exposure(Clfs::Absent, &b, &none, None, Some(Guard::NotInstalled));
+        assert!(off.findings.iter().all(|f| f.label != LABEL_GUARD));
+    }
+
+    fn guard_event(id: u32, rule: &str) -> HuntEvent {
+        HuntEvent {
+            source: Source::Guard,
+            id,
+            time: Some("2026-11-30 02:10:00 UTC".into()),
+            data: vec![
+                ("1".into(), r"\Driver\sdguard".into()),
+                ("2".into(), rule.into()),
+                ("3".into(), r"…es\Common Files\microsoft shared\ink\hid.dll".into()),
+                ("4".into(), "MsMpEng.exe".into()),
+            ],
+        }
+    }
+
+    #[test]
+    fn guard_events_from_the_system_log() {
+        let blocked = judge(&guard_event(102, "ink-dll")).unwrap();
+        assert_eq!(blocked.severity, Severity::Critical);
+        assert_eq!(blocked.value, "hid.dll by MsMpEng.exe");
+        assert!(blocked.label.contains("blocked"));
+
+        let audit = judge(&guard_event(101, "ink-dll")).unwrap();
+        assert_eq!(audit.severity, Severity::Critical, "audit mode let the write through");
+        assert!(audit.detail.contains("went through"));
+
+        assert_eq!(judge(&guard_event(102, "untrusted-sd")).unwrap().severity, Severity::Warning);
+        assert_eq!(judge(&guard_event(101, "untrusted-sd")).unwrap().severity, Severity::Warning);
+        assert_eq!(judge(&guard_event(103, "")).unwrap().severity, Severity::Warning);
+        assert!(judge(&guard_event(100, "")).is_none(), "started is routine");
+
+        // The strings are found by shape, not position.
+        let mut shuffled = guard_event(102, "ink-dll");
+        shuffled.data.remove(0);
+        shuffled.data.reverse();
+        assert_eq!(judge(&shuffled).unwrap().value, "hid.dll by MsMpEng.exe");
+    }
+
+    #[test]
+    fn guard_events_parse_from_rendered_xml() {
+        let xml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='sdguard'/><EventID Qualifiers='51105'>102</EventID><Level>2</Level><TimeCreated SystemTime='2026-11-30T02:10:00.5000000Z'/></System><EventData><Data>\\Driver\\sdguard</Data><Data>ink-dll</Data><Data>\\Device\\HarddiskVolume3\\Program Files\\Common Files\\microsoft shared\\ink\\hid.dll</Data><Data>MsMpEng.exe</Data><Binary>00000000</Binary></EventData></Event>";
+        let e = HuntEvent::from_xml(Source::Guard, xml).unwrap();
+        assert_eq!(e.id, 102);
+        let hit = judge(&e).unwrap();
+        assert_eq!((hit.severity, hit.value.as_str()), (Severity::Critical, "hid.dll by MsMpEng.exe"));
     }
 
     #[test]

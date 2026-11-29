@@ -88,6 +88,9 @@ Things to confirm while you're there, because nobody has published them yet:
 
 ## Gaps
 
+- **Blocking** is [SignDrop Guard](../../guard/README.md)'s job: a minifilter that refuses the
+  redirected write itself. Its System log events (source `sdguard`) are read by `sec.signdrop-hunt`.
+
 - **Object Manager symlinks** under `\BaseNamedObjects\Restricted\` (stage 3) and
   **Defender's signature-update RPC** called from outside the Defender service tree
   (stage 2) are the two earliest signals Cyderes names. Sysmon records neither; they
