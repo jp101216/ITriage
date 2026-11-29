@@ -1185,8 +1185,8 @@ page. It changes nothing else about the release.
 ## Code signing
 
 Release builds sign the Windows installers, and the app inside them, once one
-of two services is set up: **SignPath Foundation** (free for open-source
-projects; ITriage has applied) or **Azure Artifact Signing** (paid). If both
+of two services is set up: **SignPath Foundation** (free for established
+open-source projects) or **Azure Artifact Signing** (paid). If both
 are, SignPath is used. Until then the Release workflow publishes them unsigned
 and says so in the run. What's signed and how is the
 [code signing policy](CODE_SIGNING_POLICY.md).
@@ -1211,16 +1211,18 @@ and a manual approval for every signing request.
 
 Once the project is accepted:
 
-1. In SignPath, under the project's **Artifact configurations**, add two,
+1. Put SignPath Foundation's attribution back at the top of the
+   [code signing policy](CODE_SIGNING_POLICY.md) (it's in a comment there).
+2. In SignPath, under the project's **Artifact configurations**, add two,
    pasting the files from [`.signpath/artifact-configurations`](.signpath/artifact-configurations):
    `app.xml` with the slug **`app`** and `installers.xml` with the slug
    **`installers`**. Keep these files and SignPath's copies the same.
-2. Make sure the project is linked to the GitHub.com trusted build system
+3. Make sure the project is linked to the GitHub.com trusted build system
    (SignPath Foundation usually does this), and note its slug and the
    signing policies' slugs (normally `release-signing` and `test-signing`).
-3. Create an API token for a CI user with the **Submitter** role on both
+4. Create an API token for a CI user with the **Submitter** role on both
    policies.
-4. In GitHub, under **Settings → Secrets and variables → Actions**: the secret
+5. In GitHub, under **Settings → Secrets and variables → Actions**: the secret
    `SIGNPATH_API_TOKEN`, and the variable `SIGNPATH_ORGANIZATION_ID` (from
    SignPath's organization settings). Only if they differ from the defaults:
    `SIGNPATH_PROJECT_SLUG` (`ITriage`), `SIGNPATH_POLICY_SLUG`
