@@ -1366,12 +1366,12 @@ Digital Signatures**, or with
 
 ## Verification status
 
-v0.12.0 passed 402 Linux core tests, 395 Windows core tests and 26 browser
+v0.13.0 passed 416 Linux core tests, 409 Windows core tests and 26 browser
 regression tests, along with workspace Clippy, smoke checks and installer
 builds on both platforms. The browser tests use simulated checks and repairs.
-The rows marked 0.12.0 below are what was run for this release; the earlier
-manual checks were performed through v0.7.0, and hardware and domain
-validation remain as noted.
+The rows marked 0.13.0 below are what was run for this release, and the rows
+marked 0.12.0 for the one before; the earlier manual checks were performed
+through v0.7.0, and hardware and domain validation remain as noted.
 
 | What | How | Result |
 |---|---|---|
@@ -1403,6 +1403,9 @@ validation remain as noted.
 | New in 0.12.0, FSLogix installed | a one-off `windows-latest` runner with FSLogix 3.26.826 installed and Profile Container turned on: the version and both VHD locations read from the registry, "no session recorded" for the runner's account (signed in before FSLogix was installed), a stopped `frxsvc` reported critical with Start service, and FSLogix's own event 26 read from its Operational log | working |
 | New in 0.12.0, interface | 26 browser tests; the three new cards, Sync with Intune and the new likely-cause lines checked by eye in the preview | working |
 | New in 0.12.0, not yet run | **FSLogix with a real sign-in** (a runner can't attach a container: only an interactive sign-in does, so attached, full and in-use states are tested against Microsoft's code tables, not a live container); a PC **enrolled in Intune** (the Sync log, Win32 app results and Sync with Intune); an update that **really failed** (the runner's history has only successes) | ⚠ next step |
+| New in 0.13.0, Windows CI | `windows-latest` (Windows Server 2025): SignDrop exposure and SignDrop hunt run in every smoke run (CLFS authentication reads Mode 3 there). `.github/workflows/signdrop-detections.yml` installs Sysmon with `detections/signdrop/sysmon-signdrop.xml`, plants harmless stand-ins (a text `hid.dll` in the ink folder, a `%TEMP%\SigDrop_` folder), checks Sysmon's events carry what the Sigma rules match on and that the hunt reports them, then deletes them and checks the hunt still reports the write and delete from Sysmon (event 23, archived) | passing |
+| New in 0.13.0, detections and SignDrop Guard | the 8 Sigma rules parse, pass pySigma's offline validators and convert to Splunk; `guard/`'s 71 decision checks pass under gcc sanitizers and clang `-Weverything`; `sdguard.sys` builds at `/W4 /WX` with WDK 10.0.26100 from NuGet and its INF passes `infverif /w` (`.github/workflows/guard.yml`) | passing |
+| New in 0.13.0, not yet run | the **published SignDrop exploit** against the hunt, the rules and the guard; **SignDrop Guard loaded** on a machine (needs test signing and a restart); the **consent.exe** rules; a PC with **CLFS authentication on** (the runner has it off) | ⚠ next step |
 | New in 0.10.0, not yet run | on a **desktop edition of Windows with a real user**: Outlook, OneDrive and Teams, Click-to-Run; an **IE mode site list and Point and Print set by GPO**; **changing the power plan** (Keep USB devices awake); **device notifications with a real scanner** unplugged mid-recording; a real **802.1X success or failure** and a **NAC quarantine**; **Kerberos tickets and certificate revocation on a domain**; the **ASR, AppLocker, App Control and WHEA** events (tested against events written from their manifests); **watch mode starting at an actual sign-in**; `realm list` on a **joined Linux machine** | ⚠ next step |
 | Account checks on a domain; the new fixes | **not yet run**: no test machine was joined to a domain, and Remove saved credentials, Sign out the session, Unlock and Revert tune-up's restore step were never run against real state. Nor was anything run as a standard user on Windows (CI is elevated) or under Constrained Language mode | ⚠ next step |
 | Repairs, installs and OEM tools on real hardware | not yet run on a physical Windows workstation | ⚠ next step |
