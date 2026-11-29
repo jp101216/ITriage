@@ -12,12 +12,15 @@ name: Release
 # The full CI workflow (lint, tests, smoke runs, installers) runs first, and
 # the notes come from release-notes/<tag>.md when that file exists.
 #
-# Code signing: once the ARTIFACT_SIGNING_* and AZURE_* repository variables
-# are set (see "Code signing" in the README), the Windows installers are
-# rebuilt and signed with Azure Artifact Signing, and the signed files are
-# the ones published. Azure sign-in is OIDC, so no secret is stored here.
-# Every release also gets SHA256SUMS.txt and a build-provenance attestation
-# for each file.
+# Code signing (see "Code signing" in the README), whichever is set up:
+#   * SignPath Foundation (free for open source), once SIGNPATH_ORGANIZATION_ID
+#     and the SIGNPATH_API_TOKEN secret are set: itriage.exe is signed, the
+#     installers are built around it and signed too. Each is a signing request
+#     to approve in SignPath. Dry runs use the test-signing policy.
+#   * Azure Artifact Signing, once the ARTIFACT_SIGNING_* and AZURE_* variables
+#     are set (and SignPath isn't). Azure sign-in is OIDC, no stored secret.
+# The signed files are the ones published. Every release also gets
+# SHA256SUMS.txt and a build-provenance attestation for each file.
 
 on:
   workflow_dispatch:
@@ -41,11 +44,174 @@ jobs:
     name: Build and test
     uses: ./.github/workflows/ci.yml
 
+  sign-signpath:
+    name: Sign Windows release (SignPath)
+    needs: build
+    # Skipped until SignPath is set up. It takes precedence over Azure.
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: windows-latest
+    # Two requests to approve in SignPath, each allowed two hours.
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read
+    env:
+      POLICY: ${{ inputs.dry_run && (vars.SIGNPATH_TEST_POLICY_SLUG || 'test-signing') || (vars.SIGNPATH_POLICY_SLUG || 'release-signing') }}
+      # A test-signing certificate isn't trusted, so dry runs only check a signature is there.
+      TRUSTED: ${{ inputs.dry_run && 'false' || 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build the app
+        run: cargo tauri build --no-bundle
+
+      - name: Check the app's version metadata
+        id: app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $info = (Get-Item target/release/itriage.exe).VersionInfo
+          "itriage.exe: ProductName '$($info.ProductName)', ProductVersion '$($info.ProductVersion)'"
+          # SignPath enforces these (.signpath/artifact-configurations/app.xml); fail here, before a request.
+          if ($info.ProductName -cne 'itriage') { throw "itriage.exe's ProductName isn't 'itriage'." }
+          if (-not "$($info.ProductVersion)".StartsWith($version)) { throw "itriage.exe's ProductVersion doesn't start with $version." }
+          New-Item -ItemType Directory unsigned-app -Force | Out-Null
+          Copy-Item target/release/itriage.exe unsigned-app/
+          "version=$($info.ProductVersion)" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v7
+        id: unsigned-app
+        with:
+          name: unsigned-app
+          path: unsigned-app/itriage.exe
+          if-no-files-found: error
+
+      - name: Sign itriage.exe (approve it in SignPath)
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ITriage' }}
+          signing-policy-slug: ${{ env.POLICY }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-app
+          parameters: |
+            productVersion: ${{ toJSON(steps.app.outputs.version) }}
+
+      - name: Check itriage.exe's signature
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $s = Get-AuthenticodeSignature signed-app/itriage.exe
+          "itriage.exe: $($s.Status), signed by $($s.SignerCertificate.Subject), timestamped: $([bool]$s.TimeStamperCertificate)"
+          if (-not $s.SignerCertificate) { throw "itriage.exe came back unsigned." }
+          if ($env:TRUSTED -eq 'true' -and ($s.Status -ne 'Valid' -or -not $s.TimeStamperCertificate)) {
+            throw "itriage.exe isn't validly signed and timestamped ($($s.Status))."
+          }
+
+      # Tauri calls its sign command on the app before packing each installer;
+      # scripts/use-signed-app.ps1 swaps in the signed copy and leaves the rest.
+      - name: Build the installers around the signed app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $config = Join-Path $env:RUNNER_TEMP 'tauri-signpath.json'
+          @{ bundle = @{ windows = @{ signCommand = @{
+                cmd  = 'pwsh'
+                args = @('-NoProfile', '-File', (Resolve-Path scripts/use-signed-app.ps1).Path,
+                         '-Signed', (Resolve-Path signed-app/itriage.exe).Path, '-Path', '%1')
+          } } } } | ConvertTo-Json -Depth 6 | Set-Content $config -Encoding utf8
+          cargo tauri build --bundles msi,nsis --config $config
+          if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed ($LASTEXITCODE)." }
+
+      - name: Check the installers carry the signed app
+        id: setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Get-ChildItem target/release/bundle/msi/*.msi | Select-Object -First 1
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $msi -or -not $setup) { throw "The MSI and setup installers weren't both built." }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'msi-unpacked'
+          $p = Start-Process msiexec.exe -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpacked`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Unpacking $($msi.Name) failed (msiexec exit code $($p.ExitCode))." }
+          $inside = Get-ChildItem $unpacked -Recurse -Filter itriage.exe | Select-Object -First 1
+          if (-not $inside) { throw "itriage.exe wasn't found inside $($msi.Name)." }
+          if ((Get-FileHash $inside.FullName).Hash -ne (Get-FileHash signed-app/itriage.exe).Hash) {
+            throw "The itriage.exe inside $($msi.Name) isn't the one SignPath signed."
+          }
+          "$($msi.Name) carries the signed itriage.exe"
+          $info = $setup.VersionInfo
+          "$($setup.Name): ProductName '$($info.ProductName)', ProductVersion '$($info.ProductVersion)'"
+          if ($info.ProductName -cne 'itriage' -or -not $info.ProductVersion) { throw "$($setup.Name)'s version metadata isn't what installers.xml expects." }
+          "version=$($info.ProductVersion)" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v7
+        id: unsigned-installers
+        with:
+          name: unsigned-installers
+          path: |
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+      - name: Sign the installers (approve them in SignPath)
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ITriage' }}
+          signing-policy-slug: ${{ env.POLICY }}
+          artifact-configuration-slug: installers
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-installers
+          parameters: |
+            setupVersion: ${{ toJSON(steps.setup.outputs.version) }}
+
+      - name: Check every signature
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem signed-installers -Recurse -Include *.msi, *-setup.exe)
+          if ($files.Count -ne 2) { throw "Expected the MSI and the setup program back from SignPath, got $($files.Count) file(s)." }
+          $bad = 0
+          $signer = ''
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            $who = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { 'nobody' }
+            "{0}: {1}, signed by {2}, timestamped: {3}" -f $f.Name, $s.Status, $who, [bool]$s.TimeStamperCertificate
+            if (-not $s.SignerCertificate) { $bad++ }
+            elseif ($env:TRUSTED -eq 'true' -and ($s.Status -ne 'Valid' -or -not $s.TimeStamperCertificate)) { $bad++ }
+            else { $signer = $who }
+          }
+          if ($bad) { throw "$bad file(s) aren't validly signed and timestamped." }
+          "::notice::Windows installers signed by $signer through SignPath ($env:POLICY)"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # Not "itriage-*", so the publish job's first download skips it.
+          name: signed-Windows
+          path: signed-installers/
+          if-no-files-found: error
+
   sign-windows:
     name: Sign Windows installers
     needs: build
-    # Skipped until code signing is set up.
-    if: vars.ARTIFACT_SIGNING_ACCOUNT != ''
+    # Skipped until Azure Artifact Signing is set up, or when SignPath is.
+    if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && vars.SIGNPATH_ORGANIZATION_ID == ''
     runs-on: windows-latest
     # Azure accepts sign-ins from this environment only (the subject of the
     # app registration's federated credential).
@@ -163,10 +329,15 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [build, sign-windows]
+    needs: [build, sign-signpath, sign-windows]
     # Publishes when the build passed and signing either worked or isn't set up.
-    if: ${{ !cancelled() && !inputs.dry_run && needs.build.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.build.result == 'success' &&
+      (needs.sign-signpath.result == 'success' || needs.sign-signpath.result == 'skipped') &&
+      (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
     runs-on: ubuntu-latest
+    env:
+      SIGNED: ${{ (needs.sign-signpath.result == 'success' || needs.sign-windows.result == 'success') && 'true' || 'false' }}
     permissions:
       contents: write
       id-token: write
@@ -202,6 +373,8 @@ jobs:
           else
             echo "ITriage $tag" > notes.md
           fi
+          # The download page links the code signing policy (a SignPath Foundation requirement).
+          printf '\n---\n\n[Code signing policy](https://github.com/jp101216/ITriage/blob/main/CODE_SIGNING_POLICY.md)\n' >> notes.md
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "DRAFT=$draft" >> "$GITHUB_ENV"
 
@@ -212,11 +385,11 @@ jobs:
           merge-multiple: true
 
       - name: Swap in the signed Windows installers
-        if: needs.sign-windows.result == 'success'
+        if: env.SIGNED == 'true'
         shell: bash
         run: rm -rf dist/msi dist/nsis
 
-      - if: needs.sign-windows.result == 'success'
+      - if: env.SIGNED == 'true'
         uses: actions/download-artifact@v8
         with:
           name: signed-Windows
@@ -231,7 +404,7 @@ jobs:
               printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$(basename "$f")"
             done > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          if [[ "${{ needs.sign-windows.result }}" != "success" ]]; then
+          if [[ "$SIGNED" != "true" ]]; then
             echo "::warning::The Windows installers are unsigned: code signing isn't set up (see Code signing in the README)."
           fi
 

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "installers": the two Windows installers,
+  built around the itriage.exe the "app" configuration already signed.
+  Paste into SignPath with the slug "installers".
+
+  The Release workflow uploads them as msi/ and nsis/ inside one artifact.
+  The NSIS uninstaller, which NSIS writes inside the setup program, isn't
+  signed: SignPath can't open an NSIS installer.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="setupVersion" required="true" />
+  </parameters>
+  <zip-file>
+    <msi-file path="msi/itriage_*_x64_en-US.msi">
+      <authenticode-sign />
+    </msi-file>
+    <pe-file path="nsis/itriage_*_x64-setup.exe" product-name="itriage" product-version="${setupVersion}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

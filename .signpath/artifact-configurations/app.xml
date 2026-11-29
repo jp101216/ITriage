@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "app": ITriage's program file, before it's
+  put in the installers. Paste into SignPath as the project's artifact
+  configuration with the slug "app".
+
+  The Release workflow uploads itriage.exe on its own; SignPath signs it
+  only if its version metadata says it's ITriage at the version being
+  released (the workflow passes productVersion, read from the file and
+  checked against src-tauri/tauri.conf.json before the request is sent).
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="productVersion" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="itriage.exe" product-name="itriage" product-version="${productVersion}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

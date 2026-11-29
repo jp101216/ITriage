@@ -70,6 +70,10 @@ jobs:
               echo "::error::Couldn't look up the $tag release: $id"
               exit 1
             fi
-            gh api "repos/$GITHUB_REPOSITORY/releases/$id" -X PATCH -F "body=@$f" --silent
+            # Same footer the Release workflow adds: the code signing policy link.
+            body="$RUNNER_TEMP/$tag.md"
+            cp "$f" "$body"
+            printf '\n---\n\n[Code signing policy](https://github.com/jp101216/ITriage/blob/main/CODE_SIGNING_POLICY.md)\n' >> "$body"
+            gh api "repos/$GITHUB_REPOSITORY/releases/$id" -X PATCH -F "body=@$body" --silent
             echo "Updated the $tag release page from $f."
           done
