@@ -70,6 +70,18 @@ sysmon64 -accepteula -i sysmon-signdrop.xml   # lab VM, fresh install
 sysmon64 -c merged-config.xml                 # production, after merging
 ```
 
+## Validating in CI
+
+`.github/workflows/signdrop-detections.yml` checks the detection side on a
+GitHub-hosted Windows runner, with no exploit code. It installs Sysmon with
+this config and leaves harmless stand-ins for what SignDrop leaves behind: a
+text file named `hid.dll` in the ink folder and a `%TEMP%\SigDrop_<guid>`
+folder. Then it checks that Sysmon recorded them with the fields the
+ink-folder and working-folder rules match on, and that `sec.signdrop-hunt`
+reports them, first from disk and then, once they're deleted, from Sysmon's
+events alone. It can't exercise the consent.exe rules or SignDrop Guard;
+those need the lab run below.
+
 ## Validating in a lab
 
 1. A Windows 11 25H2+ or Server 2025 VM, snapshotted, no network to anything you care about.
