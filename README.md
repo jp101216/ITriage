@@ -28,6 +28,9 @@ command, the program file, its folders and the installers are lowercase
 app's own frontend on sample data, with nothing to install. It redeploys
 whenever the frontend changes on `main` (`.github/workflows/pages.yml`).
 
+**[Code signing policy](CODE_SIGNING_POLICY.md):** what's signed, by whom, and
+what ITriage does and doesn't send over the network.
+
 A **site profile** tailors it to an environment: which services, apps,
 servers and devices a machine must have, which fixes are allowed, whether
 installs are locked, the alert thresholds, which network probes run, and which
@@ -1102,7 +1105,8 @@ is unit-tested.
 Installers for Windows (`.msi`, setup `.exe`) and Linux (`.deb`) are on the
 [Releases](https://github.com/jp101216/ITriage/releases) page, with
 `SHA256SUMS.txt` and a build-provenance attestation for each file (see
-[Checking a download](#checking-a-download)). CI also builds them on every
+[Checking a download](#checking-a-download)) and the
+[code signing policy](CODE_SIGNING_POLICY.md). CI also builds them on every
 push, under each run's artifacts; those builds are never signed.
 
 To build yourself you need Rust (stable) and the Tauri CLI (`cargo install tauri-cli`).
@@ -1180,16 +1184,68 @@ page. It changes nothing else about the release.
 
 ## Code signing
 
-Release builds sign the Windows installers, and the app inside them, with
-[Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
-(Microsoft's code-signing service, formerly Trusted Signing) once it's set up.
-Until then the Release workflow publishes them unsigned and says so in the run.
+Release builds sign the Windows installers, and the app inside them, once one
+of two services is set up: **SignPath Foundation** (free for open-source
+projects; ITriage has applied) or **Azure Artifact Signing** (paid). If both
+are, SignPath is used. Until then the Release workflow publishes them unsigned
+and says so in the run. What's signed and how is the
+[code signing policy](CODE_SIGNING_POLICY.md).
 
 Signing puts a verified publisher name on the installers and on the UAC
 prompt (the MSI, and ITriage's "Relaunch as admin") instead of "Unknown
 publisher", and lets endpoint security tools identify who made it. It doesn't
 make SmartScreen's warning disappear at once: reputation builds as signed
 releases from the same identity are downloaded and run.
+
+### SignPath Foundation
+
+[SignPath Foundation](https://signpath.org/) signs open-source projects for
+free, with a certificate in its own name ("SignPath Foundation" is the
+publisher Windows shows). Apply at [signpath.org/apply](https://signpath.org/apply).
+Its [conditions](https://signpath.org/terms) include an OSI license, builds
+only on GitHub-hosted runners from this repository, multi-factor
+authentication for everyone on the team, the
+[code signing policy](CODE_SIGNING_POLICY.md) linked from the home and
+download pages (the Release workflow adds the link to every release's notes),
+and a manual approval for every signing request.
+
+Once the project is accepted:
+
+1. In SignPath, under the project's **Artifact configurations**, add two,
+   pasting the files from [`.signpath/artifact-configurations`](.signpath/artifact-configurations):
+   `app.xml` with the slug **`app`** and `installers.xml` with the slug
+   **`installers`**. Keep these files and SignPath's copies the same.
+2. Make sure the project is linked to the GitHub.com trusted build system
+   (SignPath Foundation usually does this), and note its slug and the
+   signing policies' slugs (normally `release-signing` and `test-signing`).
+3. Create an API token for a CI user with the **Submitter** role on both
+   policies.
+4. In GitHub, under **Settings → Secrets and variables → Actions**: the secret
+   `SIGNPATH_API_TOKEN`, and the variable `SIGNPATH_ORGANIZATION_ID` (from
+   SignPath's organization settings). Only if they differ from the defaults:
+   `SIGNPATH_PROJECT_SLUG` (`ITriage`), `SIGNPATH_POLICY_SLUG`
+   (`release-signing`) and `SIGNPATH_TEST_POLICY_SLUG` (`test-signing`).
+
+A release then makes two signing requests, each to approve in SignPath within
+two hours of the job reaching it:
+
+1. **`app`**: `itriage.exe` on its own. SignPath checks its version metadata
+   (`itriage`, the version being released) before signing.
+2. **`installers`**: the MSI and the setup program, built around the signed
+   `itriage.exe` (`scripts/use-signed-app.ps1` hands it to Tauri while
+   bundling; the job checks the MSI carries that exact file). The setup
+   program's uninstaller stays unsigned: SignPath can't open an NSIS
+   installer.
+
+**Release → Run workflow → Dry run** uses the test-signing policy instead,
+which signs with a certificate Windows doesn't trust, so a dry run proves the
+whole pipeline without spending a release approval.
+
+### Azure Artifact Signing
+
+[Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
+is Microsoft's code-signing service (formerly Trusted Signing). It's used when
+its variables are set and SignPath's aren't.
 
 What it takes: a paid Azure subscription (pay-as-you-go; free, trial and
 sponsored subscriptions aren't supported) and about $9.99 a month for the
