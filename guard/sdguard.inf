@@ -6,6 +6,10 @@
 ;;; The altitude below is in the FSFilter Activity Monitor range but isn't
 ;;; assigned by Microsoft. Fine for a lab; request one before shipping.
 ;;;
+;;; Only the Windows 11 24H2+ / Server 2025 layout (build 25952 and later):
+;;; SignDrop needs CLFS logfile authentication, which older builds don't
+;;; have, so there are no downlevel sections.
+;;;
 
 [Version]
 Signature   = "$Windows NT$"
@@ -23,12 +27,10 @@ sdguard.sys = 1,,
 1 = %DiskId1%,,,
 
 [DestinationDirs]
-MiniFilterDownlevel.CopyDriverFiles  = 12            ;%windir%\system32\drivers
-MiniFilterDownlevel.DelDriverFiles   = 12            ;%windir%\system32\drivers
 MiniFilter.DriverFiles               = 13            ;driver store
 
 ;;
-;; Default install sections (Windows 11 24H2 and later)
+;; Install sections
 ;;
 
 [DefaultInstall.NT$ARCH$.10.0...25952]
@@ -64,55 +66,6 @@ HKR,,"EventMessageFile",0x00020000,"%%SystemRoot%%\System32\IoLogMsg.dll;%13%\%D
 HKR,,"TypesSupported",0x00010001,7
 
 [MiniFilter.DriverFiles]
-%DriverName%.sys
-
-;;
-;; Downlevel default install sections
-;;
-
-[DefaultInstall.NT$ARCH$]
-OptionDesc          = %ServiceDescription%
-CopyFiles           = MiniFilterDownlevel.CopyDriverFiles
-
-[DefaultInstall.NT$ARCH$.Services]
-AddService          = %ServiceName%,,MiniFilterDownlevel.Service,MiniFilterDownlevel.EventLog
-
-[DefaultUninstall.NT$ARCH$]
-LegacyUninstall = 1
-DelFiles        = MiniFilterDownlevel.DelDriverFiles
-
-[DefaultUninstall.NT$ARCH$.Services]
-DelService      = %ServiceName%,0x200      ;stop the service before deleting it
-
-[MiniFilterDownlevel.Service]
-DisplayName      = %ServiceDisplayName%
-Description      = %ServiceDescription%
-ServiceBinary    = %12%\%DriverName%.sys        ;%windir%\system32\drivers\
-Dependencies     = "FltMgr"
-ServiceType      = 2                            ;SERVICE_FILE_SYSTEM_DRIVER
-StartType        = 3                            ;SERVICE_DEMAND_START
-ErrorControl     = 1                            ;SERVICE_ERROR_NORMAL
-LoadOrderGroup   = "FSFilter Activity Monitor"
-AddReg           = MiniFilterDownlevel.AddRegistry
-
-[MiniFilterDownlevel.AddRegistry]
-HKR,,"SupportedFeatures",0x00010001,0x3
-HKR,"Parameters","Mode",0x00010003,0
-HKR,"Instances","DefaultInstance",0x00000000,%DefaultInstance%
-HKR,"Instances\"%Instance1.Name%,"Altitude",0x00000000,%Instance1.Altitude%
-HKR,"Instances\"%Instance1.Name%,"Flags",0x00010001,%Instance1.Flags%
-
-[MiniFilterDownlevel.EventLog]
-AddReg = MiniFilterDownlevel.EventLog.AddRegistry
-
-[MiniFilterDownlevel.EventLog.AddRegistry]
-HKR,,"EventMessageFile",0x00020000,"%%SystemRoot%%\System32\IoLogMsg.dll;%12%\%DriverName%.sys"
-HKR,,"TypesSupported",0x00010001,7
-
-[MiniFilterDownlevel.CopyDriverFiles]
-%DriverName%.sys
-
-[MiniFilterDownlevel.DelDriverFiles]
 %DriverName%.sys
 
 ;;
