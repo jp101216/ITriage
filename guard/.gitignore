@@ -1,0 +1,5 @@
+# NuGet restore and build output
+packages/
+x64/
+out/
+*.user

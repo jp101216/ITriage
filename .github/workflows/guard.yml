@@ -1,0 +1,98 @@
+name: SignDrop Guard
+
+# Builds the sdguard.sys minifilter with the WDK from NuGet, runs its
+# decision tests, and leaves a test-signed build for a lab machine as the
+# sdguard-lab-x64 artifact. Not production-signed: see guard/README.md.
+
+on:
+  push:
+    paths: ["guard/**", ".github/workflows/guard.yml"]
+  pull_request:
+    paths: ["guard/**", ".github/workflows/guard.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  decision:
+    name: Decision tests (gcc, clang)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: gcc, warnings as errors, sanitizers
+        run: |
+          gcc -std=c11 -O1 -g -Wall -Wextra -Werror -Wconversion -fsanitize=address,undefined \
+            -I guard/src guard/src/decision.c guard/tests/test_decision.c -o test_decision_gcc
+          ./test_decision_gcc
+
+      - name: clang -Weverything on the code the driver compiles
+        run: |
+          clang -std=c11 -Weverything -Werror -Wno-padded -Wno-declaration-after-statement \
+            -Wno-unsafe-buffer-usage -fsyntax-only -I guard/src guard/src/decision.c
+
+  driver:
+    name: Build sdguard.sys (WDK from NuGet)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - uses: nuget/setup-nuget@v2
+
+      - name: Restore the WDK and SDK
+        working-directory: guard
+        run: nuget restore packages.config -PackagesDirectory packages -NonInteractive
+
+      - name: List the kit property sheets (for Directory.Build.props)
+        working-directory: guard
+        shell: pwsh
+        run: |
+          Get-ChildItem packages -Recurse -Depth 4 -Filter *.props |
+            ForEach-Object { $_.FullName.Substring((Get-Location).Path.Length + 1) }
+
+      - name: Build
+        working-directory: guard
+        run: msbuild sdguard.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /m /nologo /v:minimal
+
+      - name: Check the install scripts parse
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem guard/scripts -Filter *.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error "$($script.Name): $_" }; exit 1 }
+          }
+
+      - name: Test-sign for a lab machine
+        working-directory: guard
+        shell: pwsh
+        run: |
+          $sys = Get-ChildItem x64\Release -Recurse -Filter sdguard.sys | Select-Object -First 1
+          if (-not $sys) { throw "sdguard.sys wasn't built" }
+          $signtool = @(Get-ChildItem packages, "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' }) | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=SignDrop Guard lab test (not for production)' `
+            -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(90)
+          New-Item -ItemType Directory out -Force | Out-Null
+          Copy-Item $sys.FullName out\sdguard.sys
+          & $signtool.FullName sign /fd sha256 /sha1 $cert.Thumbprint /s My out\sdguard.sys
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE" }
+          $signed = Get-AuthenticodeSignature out\sdguard.sys
+          if ($signed.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "sdguard.sys isn't signed with the lab certificate" }
+          Export-Certificate -Cert $cert -FilePath out\sdguard-lab.cer | Out-Null
+          Copy-Item sdguard.inf, README.md, scripts\*.ps1 out\
+          Get-FileHash out\sdguard.sys -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdguard-lab-x64
+          path: guard/out
+          if-no-files-found: error

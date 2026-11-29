@@ -1,0 +1,13 @@
+<!--
+  Points the driver build at the WDK and SDK restored from NuGet into
+  guard\packages (see packages.config). MSBuild picks this file up for
+  every project under guard\ and nothing else in the repository.
+-->
+<Project>
+  <PropertyGroup>
+    <SdgKitVersion>10.0.26100.2454</SdgKitVersion>
+    <SdgPackages>$(MSBuildThisFileDirectory)packages\</SdgPackages>
+  </PropertyGroup>
+  <Import Project="$(SdgPackages)Microsoft.Windows.WDK.x64.$(SdgKitVersion)\build\native\Microsoft.Windows.WDK.x64.props" Condition="'$(Platform)' == 'x64'" />
+  <Import Project="$(SdgPackages)Microsoft.Windows.SDK.CPP.x64.$(SdgKitVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props" Condition="'$(Platform)' == 'x64'" />
+</Project>
