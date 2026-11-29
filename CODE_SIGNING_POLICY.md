@@ -1,11 +1,15 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/),
-certificate by [SignPath Foundation](https://signpath.org/).
+<!-- When SignPath Foundation signs releases, this page must open with its
+attribution: "Free code signing provided by [SignPath.io](https://about.signpath.io/),
+certificate by [SignPath Foundation](https://signpath.org/)." -->
 
-**Status:** ITriage has applied to SignPath Foundation's open-source program.
-Until the project is accepted, Windows releases are published unsigned, and
-the Release workflow says so in each run.
+**Status:** Windows releases are published unsigned for now, and the Release
+workflow says so in each run. Signing will come through
+[SignPath Foundation](https://signpath.org/) or Azure Artifact Signing,
+whichever is set up first; this page describes how releases are signed once
+it is. Until then, check a download against `SHA256SUMS.txt` and its
+build-provenance attestation (below).
 
 ## What is signed
 
