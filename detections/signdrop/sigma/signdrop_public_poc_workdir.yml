@@ -1,0 +1,23 @@
+title: SignDrop - Public Proof-of-Concept Working Folder
+id: 67c41604-8eb2-4e71-acd3-75bc56da2800
+status: experimental
+description: |
+    Detects files created under %TEMP%\SigDrop_<GUID>, the working folder the published SignDrop
+    code builds its CLFS log in and deletes on exit. A tripwire for the unmodified sample only.
+references:
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.t1068
+logsource:
+    product: windows
+    category: file_event
+detection:
+    selection:
+        TargetFilename|contains: '\Temp\SigDrop_'
+    condition: selection
+falsepositives:
+    - Security staff testing the proof-of-concept in a lab.
+level: high

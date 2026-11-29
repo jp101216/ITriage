@@ -1,0 +1,56 @@
+<!--
+  SignDrop: Sysmon rules for the events the exploit leaves behind.
+
+  MERGE these RuleGroups into your existing Sysmon config. Applied on its own
+  (sysmon64 -c sysmon-signdrop.xml) it replaces your config, and Sysmon then
+  logs only these events: fine for a lab VM, not for production.
+
+  What each group records (ITriage's sec.signdrop-hunt reads all of them):
+    ProcessCreate (1)   anything consent.exe starts; the public PoC by name
+    ImageLoad (7)       DLLs consent.exe loads from the ink folder
+    FileCreate (11)     writes to the ink folder, .cnpf files, the PoC's temp folder
+    FileDelete (23)     deletes in the ink folder, with a copy kept in ArchiveDirectory,
+                        so the payload DLL survives the exploit's cleanup. Confirm in a
+                        lab that your Sysmon version records the exploit's transacted delete.
+    Registry (12/13/14) changes to CLFS authentication's Mode
+
+  Sources: Cyderes Howler Cell, ThreatDefence (see README.md).
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>sha256</HashAlgorithms>
+  <CheckRevocation/>
+  <!-- Deleted files matched by FileDelete are copied here (only SYSTEM can read it). -->
+  <ArchiveDirectory>SysmonArchive</ArchiveDirectory>
+  <EventFiltering>
+    <RuleGroup name="SignDrop process" groupRelation="or">
+      <ProcessCreate onmatch="include">
+        <ParentImage name="technique_id=T1068,technique_name=SignDrop consent.exe child" condition="end with">\consent.exe</ParentImage>
+        <Image name="technique_id=T1068,technique_name=SignDrop PoC" condition="contains any">SigDrop;SignDrop</Image>
+        <OriginalFileName name="technique_id=T1068,technique_name=SignDrop PoC" condition="contains any">SigDrop;SignDrop</OriginalFileName>
+      </ProcessCreate>
+    </RuleGroup>
+    <RuleGroup name="SignDrop image load" groupRelation="and">
+      <ImageLoad onmatch="include">
+        <Image condition="end with">\consent.exe</Image>
+        <ImageLoaded condition="contains">\microsoft shared\ink\</ImageLoaded>
+      </ImageLoad>
+    </RuleGroup>
+    <RuleGroup name="SignDrop file create" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename name="technique_id=T1574.001,technique_name=SignDrop ink folder write" condition="contains">\microsoft shared\ink\</TargetFilename>
+        <TargetFilename name="technique_id=T1068,technique_name=CLFS authentication file" condition="end with">.cnpf</TargetFilename>
+        <TargetFilename name="technique_id=T1068,technique_name=SignDrop PoC working folder" condition="contains">\Temp\SigDrop_</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+    <RuleGroup name="SignDrop file delete" groupRelation="or">
+      <FileDelete onmatch="include">
+        <TargetFilename name="technique_id=T1070.004,technique_name=SignDrop ink folder cleanup" condition="contains">\microsoft shared\ink\</TargetFilename>
+      </FileDelete>
+    </RuleGroup>
+    <RuleGroup name="CLFS authentication mode" groupRelation="or">
+      <RegistryEvent onmatch="include">
+        <TargetObject name="technique_id=T1562.001,technique_name=CLFS authentication changed" condition="contains">\Services\CLFS\Authentication</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

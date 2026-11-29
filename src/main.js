@@ -136,6 +136,8 @@
     mod("desk.battery", "Battery health", "workstation", "Charge, power source, and battery wear (capacity left vs. design, cycle count). Flags batteries under 80%."),
     mod("sec.posture", "Security posture", "security", "Disk encryption, antivirus and how old its definitions are, the firewall, Secure Boot, the TPM, and who is an administrator of this PC."),
     mod("sec.blocks", "Policy blocks", "security", "Which security rule stopped a program, plugin or save in the last 7 days: Defender ASR rules, Controlled folder access, antivirus detections, AppLocker and App Control (WDAC)."),
+    mod("sec.signdrop", "SignDrop exposure", "security", "Whether this PC is in scope for SignDrop, the unpatched Windows CLFS privilege escalation (standard user to SYSTEM) published in November 2026: CLFS logfile authentication's mode, the Windows build against any Microsoft fix, and whether Defender, the public code's route, is running.", WIN),
+    mod("sec.signdrop-hunt", "SignDrop hunt", "security", "Signs SignDrop was used here: the DLL it writes to the ink folder, its working folders, SYSTEM consoles in a signed-in session, and the Sysmon, Security and Defender events the chain leaves. Sees more as administrator and with Sysmon installed.", WIN),
     mod("site.apps", "Required & clinical apps", "site", "Apps the site profile requires (with minimum versions), plus which clinical clients are installed: Citrix, Imprivata, Epic, Dragon, VPN, EDR."),
     mod("site.checks", "Site services & endpoints", "site", "Services the site profile requires are running, and the servers it lists (EHR, file, print, license) answer, with connect times."),
     mod("site.rules", "Site custom checks", "site", "The site profile's own read-only checks ([[check]]): registry values, files, services, programs, and events or journal entries, each with what it should be."),
@@ -219,6 +221,7 @@
     "system.changes": "CHG-LOG", "net.applications": "APP-CON", "net.wifi-auth": "NET-AUT", "desk.identity": "ID-SSO",
     "system.storage": "DSK-USE", "system.startup": "SYS-BOOT",
     "sec.blocks": "SEC-BLK", "desk.logon": "LOG-GPO", "system.hardware": "HW-THR",
+    "sec.signdrop": "SEC-SDX", "sec.signdrop-hunt": "SEC-SDH",
     "desk.m365": "M365-APP", "desk.browser": "EDGE-IEM", "net.wired-auth": "NAC-8021X",
     "site.rules": "SITE-RUL", "desk.profile": "USR-PRF", "desk.intune": "MDM-SYN", "update.history": "UPD-ERR",
   };
@@ -238,6 +241,7 @@
     "system.changes": I.trend, "net.applications": I.globe, "net.wifi-auth": I.wifi, "desk.identity": I.key,
     "system.storage": I.layers, "system.startup": I.power,
     "sec.blocks": I.shield, "desk.logon": I.domain, "system.hardware": I.chip,
+    "sec.signdrop": I.shield, "sec.signdrop-hunt": I.radar,
     "desk.m365": I.apps, "desk.browser": I.globe, "net.wired-auth": I.nic,
     "site.rules": I.okc, "desk.profile": I.layers, "desk.intune": I.refresh, "update.history": I.alert,
   };

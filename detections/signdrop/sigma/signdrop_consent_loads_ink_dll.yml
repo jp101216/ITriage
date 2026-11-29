@@ -1,0 +1,28 @@
+title: SignDrop - consent.exe Loads a DLL From the Ink Folder
+id: 54308b09-ebe6-4668-8035-3d641b2cc248
+status: experimental
+description: |
+    Detects consent.exe (the UAC prompt, running as SYSTEM) loading a DLL from
+    C:\Program Files\Common Files\microsoft shared\ink\. SignDrop's public code plants hid.dll there,
+    keeps the On-Screen Keyboard running so consent.exe loads it, and triggers the load with a
+    "runas" request for conhost.exe.
+references:
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.t1068
+    - attack.persistence
+    - attack.t1574.001
+logsource:
+    product: windows
+    category: image_load
+detection:
+    selection:
+        Image|endswith: '\consent.exe'
+        ImageLoaded|contains: '\microsoft shared\ink\'
+    condition: selection
+falsepositives:
+    - Unknown. Verify against an On-Screen Keyboard or pen-input user on your own build before alerting.
+level: critical

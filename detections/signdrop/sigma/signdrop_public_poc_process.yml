@@ -1,0 +1,34 @@
+title: SignDrop - Public Proof-of-Concept Executed
+id: b6ce802d-cc19-4e00-beed-66c092216e63
+status: experimental
+description: |
+    Detects the published SignDrop project by name (SigDrop, SignDrop, and the sigdropc C port) or by
+    the SHA-256 of the compiled SigDrop.exe in the researcher's GitHub release. A renamed rebuild will
+    not match; the behavioural rules in this folder cover that.
+references:
+    - https://threatdefence.com/article/windows-signdrop-clfs-zero-day-privilege-escalation-hunting
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.t1068
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection_name:
+        - Image|contains:
+              - 'SigDrop'
+              - 'SignDrop'
+        - OriginalFileName|contains:
+              - 'SigDrop'
+              - 'SignDrop'
+        - CommandLine|contains:
+              - 'SigDrop'
+              - 'SignDrop'
+    selection_hash:
+        Hashes|contains: 'SHA256=55776C02D5B871625B0E7829618050ABF52B12D7E37B20ECD2581D8BE9F0A858'
+    condition: 1 of selection_*
+falsepositives:
+    - Security staff testing the proof-of-concept in a lab.
+level: high

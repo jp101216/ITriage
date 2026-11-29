@@ -1,0 +1,27 @@
+title: CLFS Logfile Authentication Disabled
+id: 1cfa8d18-c06f-45ab-8aee-2ff4ad495459
+status: experimental
+description: |
+    Detects CLFS logfile authentication being switched off (Mode 2). Disabling it removes the
+    SignDrop path but reopens the CLFS memory-corruption exploits the feature was built to stop;
+    Microsoft and the researcher both advise against it as a workaround. Catches an admin doing it
+    in a hurry, and an attacker clearing the way for an older CLFS exploit.
+references:
+    - https://threatdefence.com/article/windows-signdrop-clfs-zero-day-privilege-escalation-hunting
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.defense-evasion
+    - attack.t1562.001
+logsource:
+    product: windows
+    category: registry_set
+detection:
+    selection:
+        TargetObject|endswith: '\Services\CLFS\Authentication\Mode'
+        Details: 'DWORD (0x00000002)'
+    condition: selection
+falsepositives:
+    - An administrator turning it off deliberately (it's also set by the Group Policy "Enable / disable CLFS logfile authentication").
+level: medium

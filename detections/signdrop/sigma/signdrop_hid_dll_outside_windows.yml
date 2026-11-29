@@ -1,0 +1,31 @@
+title: SignDrop - hid.dll Loaded From Outside Windows Folders
+id: a52b9adf-9347-4827-bb86-4956d741a13b
+status: experimental
+description: |
+    Detects hid.dll loaded from anywhere other than System32, SysWOW64 or WinSxS. The genuine
+    Human Interface Device library lives in System32; SignDrop sideloads a planted copy. Broader than
+    the consent.exe rule, so it also catches a variant that picks another host process.
+references:
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+    - https://threatdefence.com/article/windows-signdrop-clfs-zero-day-privilege-escalation-hunting
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1574.001
+logsource:
+    product: windows
+    category: image_load
+detection:
+    selection:
+        ImageLoaded|endswith: '\hid.dll'
+    filter_main_windows:
+        ImageLoaded|startswith:
+            - 'C:\Windows\System32\'
+            - 'C:\Windows\SysWOW64\'
+            - 'C:\Windows\WinSxS\'
+    condition: selection and not filter_main_windows
+falsepositives:
+    - Applications that ship their own hid.dll beside their program (some hardware utilities and games). Add their install folders as filters after review.
+level: high

@@ -1,0 +1,34 @@
+title: SignDrop - CLFS Authentication File Created by an Antimalware Engine
+id: 9674c821-b9cd-46a8-8210-aa6bff87532a
+status: experimental
+description: |
+    Detects a .cnpf file (CLFS logfile authentication) created in the context of an antimalware
+    engine. SignDrop makes the engine open a prepared CLFS log as SYSTEM through its signature-update
+    interface, so clfs.sys creates the authentication file with the engine's rights. Engines don't
+    make CLFS logs of their own. The unmodified public code redirects the file to hid.dll, which the
+    ink-folder rule covers; this catches variants that land elsewhere.
+references:
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+    - https://threatdefence.com/article/windows-signdrop-clfs-zero-day-privilege-escalation-hunting
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.t1068
+logsource:
+    product: windows
+    category: file_event
+detection:
+    selection:
+        TargetFilename|endswith: '.cnpf'
+        Image|endswith:
+            - '\MsMpEng.exe'
+            - '\MpDefenderCoreService.exe'
+            - '\MpCmdRun.exe'
+            - '\NisSrv.exe'
+            - '\MsSense.exe'
+            - '\SenseNdr.exe'
+    condition: selection
+falsepositives:
+    - Not established. Whether Sysmon attributes a kernel-side .cnpf creation to the engine process should be confirmed in a lab before alerting.
+level: medium
