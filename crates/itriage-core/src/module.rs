@@ -276,6 +276,8 @@ pub fn registry() -> Vec<Box<dyn TriageModule>> {
         // --- Security ---
         Box::new(crate::security::posture::SecurityPosture),
         Box::new(crate::security::blocks::PolicyBlocks),
+        Box::new(crate::security::signdrop::SignDropExposure),
+        Box::new(crate::security::signdrop::SignDropHunt),
         // --- Site & clinical (driven by the site profile) ---
         Box::new(crate::site::apps::SiteApps),
         Box::new(crate::site::checks::SiteChecks),

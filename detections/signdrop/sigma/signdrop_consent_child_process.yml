@@ -1,0 +1,25 @@
+title: SignDrop - Process Started by consent.exe
+id: 8354375a-ea9b-431b-bc26-6f53195dfa93
+status: experimental
+description: |
+    Detects any process whose parent is consent.exe. consent.exe only draws the UAC prompt; Windows
+    starts the elevated program through the AppInfo service, not from consent.exe. SignDrop's DLL,
+    running inside consent.exe, starts conhost.exe as SYSTEM on the user's desktop and then kills
+    every consent.exe so no prompt stays on screen.
+references:
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.t1068
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        ParentImage|endswith: '\consent.exe'
+    condition: selection
+falsepositives:
+    - Unknown. consent.exe is not expected to start processes.
+level: critical

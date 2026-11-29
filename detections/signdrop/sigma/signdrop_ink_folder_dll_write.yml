@@ -1,0 +1,40 @@
+title: SignDrop - DLL or CLFS Authentication File Written to the Ink Folder
+id: 3209133b-deb2-49fb-8926-45443b743cfd
+status: experimental
+description: |
+    Detects the privileged write at the heart of SignDrop (Windows CLFS logfile authentication
+    abuse, no CVE assigned as of 2026-11-29). The public code redirects the .cnpf authentication
+    file that clfs.sys creates as SYSTEM to C:\Program Files\Common Files\microsoft shared\ink\hid.dll,
+    then has consent.exe load it. Windows does not ship hid.dll in that folder, and the exploit
+    deletes it afterwards, so this event is the lasting evidence of the write.
+references:
+    - https://www.cyderes.com/howler-cell/signdrop-zero-day
+    - https://threatdefence.com/article/windows-signdrop-clfs-zero-day-privilege-escalation-hunting
+author: Jessie Parker
+date: 2026-11-29
+tags:
+    - attack.privilege-escalation
+    - attack.t1068
+    - attack.persistence
+    - attack.t1574.001
+logsource:
+    product: windows
+    category: file_event
+detection:
+    selection_folder:
+        TargetFilename|contains: '\microsoft shared\ink\'
+    selection_telltale_name:
+        TargetFilename|endswith:
+            - '\hid.dll'
+            - '.cnpf'
+    selection_engine_writer:
+        TargetFilename|endswith: '.dll'
+        Image|endswith:
+            - '\MsMpEng.exe'
+            - '\MpDefenderCoreService.exe'
+            - '\NisSrv.exe'
+            - '\MsSense.exe'
+    condition: selection_folder and (selection_telltale_name or selection_engine_writer)
+falsepositives:
+    - None known. Windows servicing (TiWorker.exe, TrustedInstaller.exe) updates other DLLs in this folder, which this rule does not match.
+level: critical
