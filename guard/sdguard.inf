@@ -1,0 +1,86 @@
+;;;
+;;; SignDrop Guard (sdguard.sys)
+;;; A file system minifilter that refuses SignDrop's privileged file write.
+;;; Part of ITriage: https://github.com/jp101216/ITriage (MIT).
+;;;
+;;; The altitude below is in the FSFilter Activity Monitor range but isn't
+;;; assigned by Microsoft. Fine for a lab; request one before shipping.
+;;;
+;;; Only the Windows 11 24H2+ / Server 2025 layout (build 25952 and later):
+;;; SignDrop needs CLFS logfile authentication, which older builds don't
+;;; have, so there are no downlevel sections.
+;;;
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = "ActivityMonitor"
+ClassGuid   = {b86dff51-a31e-4bac-b3cf-e8cfe75c9fc2}
+Provider    = %ProviderString%
+DriverVer   = 11/29/2026,0.1.0.0
+CatalogFile = sdguard.cat
+PnpLockdown = 1
+
+[SourceDisksFiles]
+sdguard.sys = 1,,
+
+[SourceDisksNames]
+1 = %DiskId1%,,,
+
+[DestinationDirs]
+MiniFilter.DriverFiles               = 13            ;driver store
+
+;;
+;; Install sections
+;;
+
+[DefaultInstall.NT$ARCH$.10.0...25952]
+OptionDesc          = %ServiceDescription%
+CopyFiles           = MiniFilter.DriverFiles
+
+[DefaultInstall.NT$ARCH$.10.0...25952.Services]
+AddService          = %ServiceName%,,MiniFilter.Service,MiniFilter.EventLog
+
+[MiniFilter.Service]
+DisplayName      = %ServiceDisplayName%
+Description      = %ServiceDescription%
+ServiceBinary    = %13%\%DriverName%.sys        ;driver store
+Dependencies     = "FltMgr"
+ServiceType      = 2                            ;SERVICE_FILE_SYSTEM_DRIVER
+StartType        = 3                            ;SERVICE_DEMAND_START
+ErrorControl     = 1                            ;SERVICE_ERROR_NORMAL
+LoadOrderGroup   = "FSFilter Activity Monitor"
+AddReg           = MiniFilter.AddRegistry
+
+[MiniFilter.AddRegistry]
+HKR,"Parameters","SupportedFeatures",0x00010001,0x3
+HKR,"Parameters","Mode",0x00010003,0                 ;audit; FLG_ADDREG_NOCLOBBER keeps a mode already set
+HKR,"Parameters\Instances","DefaultInstance",0x00000000,%DefaultInstance%
+HKR,"Parameters\Instances\"%Instance1.Name%,"Altitude",0x00000000,%Instance1.Altitude%
+HKR,"Parameters\Instances\"%Instance1.Name%,"Flags",0x00010001,%Instance1.Flags%
+
+[MiniFilter.EventLog]
+AddReg = MiniFilter.EventLog.AddRegistry
+
+[MiniFilter.EventLog.AddRegistry]
+HKR,,"EventMessageFile",0x00020000,"%%SystemRoot%%\System32\IoLogMsg.dll;%13%\%DriverName%.sys"
+HKR,,"TypesSupported",0x00010001,7
+
+[MiniFilter.DriverFiles]
+%DriverName%.sys
+
+;;
+;; Strings
+;;
+
+[Strings]
+ProviderString          = "ITriage"
+ServiceDescription      = "Refuses the privileged file write SignDrop (Windows CLFS) depends on."
+ServiceDisplayName      = "SignDrop Guard"
+ServiceName             = "sdguard"
+DriverName              = "sdguard"
+DiskId1                 = "SignDrop Guard Installation Disk"
+
+DefaultInstance         = "sdguard Instance"
+Instance1.Name          = "sdguard Instance"
+Instance1.Altitude      = "385300"
+Instance1.Flags         = 0x0              ; attach to every volume InstanceSetup accepts
