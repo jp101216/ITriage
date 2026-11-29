@@ -1,0 +1,154 @@
+name: SignDrop detections
+
+# Tests the SignDrop detection pipeline on real Windows, with no exploit code:
+#
+#   1. Installs Sysmon (Microsoft's signed download) with
+#      detections/signdrop/sysmon-signdrop.xml.
+#   2. Leaves harmless stand-ins for what SignDrop leaves behind: a text file
+#      named hid.dll in Common Files\microsoft shared\ink, and a
+#      %TEMP%\SigDrop_<guid> working folder with a file in it.
+#   3. Checks that Sysmon recorded them with the fields the Sigma rules match
+#      on, and that SignDrop hunt (sec.signdrop-hunt) reports them from disk.
+#   4. Deletes them, as the exploit does, and checks the hunt still reports
+#      them from Sysmon's events.
+#
+# It can't test SignDrop Guard: loading a test-signed driver needs a restart,
+# and GitHub's hosted runners can't restart. See guard/README.md for that.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "detections/signdrop/**"
+      - "crates/itriage-core/src/security/signdrop.rs"
+      - "scripts/check-signdrop-hunt.ps1"
+      - ".github/workflows/signdrop-detections.yml"
+  pull_request:
+    paths:
+      - "detections/signdrop/**"
+      - "crates/itriage-core/src/security/signdrop.rs"
+      - "scripts/check-signdrop-hunt.ps1"
+      - ".github/workflows/signdrop-detections.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  stand-ins:
+    name: Stand-in artifacts on Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build ITriage's command line
+        run: cargo build -q -p itriage-core --example triage
+
+      - name: Install Sysmon with the SignDrop config
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'sysmon'
+          Invoke-WebRequest https://download.sysinternals.com/files/Sysmon.zip -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir -Force
+          $exe = Join-Path $dir 'Sysmon64.exe'
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "Sysmon64.exe isn't validly signed by Microsoft ($($sig.Status))."
+          }
+          "Sysmon $((Get-Item $exe).VersionInfo.FileVersion), signed by Microsoft"
+          & $exe -accepteula -i detections/signdrop/sysmon-signdrop.xml
+          if ($LASTEXITCODE -ne 0) { throw "Sysmon didn't install with the SignDrop config ($LASTEXITCODE)." }
+
+      - name: Hunt before anything is planted
+        run: |
+          & target/debug/examples/triage.exe sec.signdrop-hunt --no-history --quiet --out before.json | Out-Null
+          ./scripts/check-signdrop-hunt.ps1 -Report before.json -NoCritical
+
+      - name: Leave the stand-ins
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ink = Join-Path $env:CommonProgramFiles 'microsoft shared\ink'
+          if (Test-Path $ink) { "The ink folder exists: $ink" } else { New-Item -ItemType Directory $ink | Out-Null; "Created $ink (this image doesn't have it)" }
+          Set-Content -LiteralPath (Join-Path $ink 'hid.dll') -Encoding ascii `
+            -Value "ITriage CI: a harmless text file standing in for the DLL SignDrop plants. Not a DLL."
+          $work = Join-Path (Get-Item $env:TEMP).FullName "SigDrop_$([guid]::NewGuid().ToString('N'))"
+          New-Item -ItemType Directory $work | Out-Null
+          Set-Content -LiteralPath (Join-Path $work 'stand-in.blf') -Value 'ITriage CI stand-in' -Encoding ascii
+          "Planted $ink\hid.dll and $work"
+          "WORKDIR=$work" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Start-Sleep -Seconds 5
+
+      - name: Check Sysmon recorded them as the Sigma rules expect
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Field($event, $name) { ([xml]$event.ToXml()).Event.EventData.Data | Where-Object Name -eq $name | ForEach-Object '#text' }
+          $creates = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; Id = 11 } -ErrorAction SilentlyContinue
+          # signdrop_ink_folder_dll_write.yml: TargetFilename contains \microsoft shared\ink\ and ends with \hid.dll
+          $ink = $creates | Where-Object { $t = Field $_ 'TargetFilename'; $t -like '*\microsoft shared\ink\*' -and $t -like '*\hid.dll' }
+          # signdrop_public_poc_workdir.yml: TargetFilename contains \Temp\SigDrop_
+          $work = $creates | Where-Object { (Field $_ 'TargetFilename') -like '*\Temp\SigDrop_*' }
+          foreach ($e in @($ink | Select-Object -First 1) + @($work | Select-Object -First 1)) {
+            "Sysmon 11: $(Field $e 'TargetFilename') by $(Field $e 'Image') as $(Field $e 'User'), rule '$(Field $e 'RuleName')'"
+          }
+          if (-not $ink) { throw "Sysmon didn't record the hid.dll write in the ink folder (event 11)." }
+          if (-not $work) { throw "Sysmon didn't record the SigDrop_ working folder (event 11)." }
+
+      - name: Hunt with the stand-ins on disk
+        run: |
+          & target/debug/examples/triage.exe sec.signdrop-hunt --no-history --quiet --out planted.json | Out-Null
+          ./scripts/check-signdrop-hunt.ps1 -Report planted.json -Critical @(
+            'In the ink folder: hid.dll',
+            "The public SignDrop code's working folder",
+            'Sysmon: hid.dll written to the ink folder',
+            "Sysmon: the public SignDrop code's working folder"
+          )
+
+      - name: Delete them, as the exploit does
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -LiteralPath (Join-Path $env:CommonProgramFiles 'microsoft shared\ink\hid.dll')
+          Remove-Item -LiteralPath $env:WORKDIR -Recurse
+          Start-Sleep -Seconds 5
+          $deletes = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; Id = 23, 26 } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ToXml() -like '*microsoft shared\ink\hid.dll*' }
+          if (-not $deletes) { throw "Sysmon didn't record the hid.dll delete (event 23 or 26)." }
+          $e = @($deletes)[0]
+          $data = ([xml]$e.ToXml()).Event.EventData.Data
+          $archived = ($data | Where-Object Name -eq 'Archived').'#text'
+          "Sysmon recorded the delete as event $($e.Id), Archived: $archived, Hashes: $(($data | Where-Object Name -eq 'Hashes').'#text')"
+          # 23 is "deleted and archived" (26 is logged only). The archive folder is
+          # SYSTEM-only, so the event's own field is the check, not a listing.
+          if ($e.Id -ne 23 -or $archived -ne 'true') { throw "Sysmon logged the delete but didn't keep a copy of hid.dll." }
+
+      - name: Hunt after the cleanup (the events are what last)
+        run: |
+          & target/debug/examples/triage.exe sec.signdrop-hunt --no-history --quiet --out after.json | Out-Null
+          ./scripts/check-signdrop-hunt.ps1 -Report after.json `
+            -Critical @('Sysmon: hid.dll written to the ink folder', 'Sysmon: hid.dll deleted from the ink folder') `
+            -Absent @('In the ink folder: hid.dll', "The public SignDrop code's working folder")
+
+      - name: Export the Sysmon log
+        if: always()
+        run: wevtutil epl Microsoft-Windows-Sysmon/Operational sysmon-signdrop.evtx
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signdrop-detections
+          path: |
+            before.json
+            planted.json
+            after.json
+            sysmon-signdrop.evtx
+          if-no-files-found: ignore
