@@ -84,7 +84,9 @@ static BOOLEAN UnpackSid(_In_opt_ PSID Sid, _Out_ sd_sid *Out)
     if (Sid == NULL || !RtlValidSid(Sid)) {
         return FALSE;
     }
-    authority = RtlIdentifierAuthoritySid(Sid);
+    /* RtlIdentifierAuthoritySid isn't exported to drivers; RtlValidSid has
+     * checked the structure, so read the field. */
+    authority = &((PISID)Sid)->IdentifierAuthority;
     for (i = 0; i < 6; i++) {
         Out->authority = (Out->authority << 8) | authority->Value[i];
     }
