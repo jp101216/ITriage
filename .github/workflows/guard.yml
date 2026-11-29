@@ -62,15 +62,20 @@ jobs:
         working-directory: guard
         run: msbuild sdguard.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /m /nologo /v:minimal
 
-      - name: Check the INF (infverif)
+      - name: Stamp and check the INF (stampinf, infverif)
         working-directory: guard
         shell: pwsh
         run: |
-          $tools = Get-ChildItem packages, "${env:ProgramFiles(x86)}\Windows Kits\10\bin", "${env:ProgramFiles(x86)}\Windows Kits\10\Tools" -Recurse -Include infverif.exe, stampinf.exe, inf2cat.exe -ErrorAction SilentlyContinue
-          $tools | ForEach-Object { $_.FullName }
-          $infverif = $tools | Where-Object { $_.Name -eq 'infverif.exe' -and $_.FullName -match '\\x64\\' } | Select-Object -First 1
-          if (-not $infverif) { Write-Warning "infverif.exe not found; skipping the INF check"; exit 0 }
-          & $infverif.FullName /w /v sdguard.inf
+          $kit = Get-ChildItem packages -Directory -Filter 'Microsoft.Windows.WDK.x64.*' | Select-Object -First 1
+          $stampinf = Get-ChildItem $kit.FullName -Recurse -Filter stampinf.exe | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          $infverif = Get-ChildItem $kit.FullName -Recurse -Filter infverif.exe | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $stampinf -or -not $infverif) { throw "stampinf.exe or infverif.exe isn't in the WDK package" }
+          New-Item -ItemType Directory stamped -Force | Out-Null
+          Copy-Item sdguard.inf stamped\sdguard.inf
+          # Fills in $ARCH$ and DriverVer, as the WDK's own build step would.
+          & $stampinf.FullName -f stamped\sdguard.inf -a amd64 -d * -v 0.1.0.0
+          if ($LASTEXITCODE -ne 0) { throw "stampinf failed with $LASTEXITCODE" }
+          & $infverif.FullName /w /v stamped\sdguard.inf
           if ($LASTEXITCODE -ne 0) { throw "infverif reported problems ($LASTEXITCODE)" }
 
       - name: Check the install scripts parse
@@ -100,7 +105,7 @@ jobs:
           $signed = Get-AuthenticodeSignature out\sdguard.sys
           if ($signed.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "sdguard.sys isn't signed with the lab certificate" }
           Export-Certificate -Cert $cert -FilePath out\sdguard-lab.cer | Out-Null
-          Copy-Item sdguard.inf, README.md, scripts\*.ps1 out\
+          Copy-Item stamped\sdguard.inf, README.md, scripts\*.ps1 out\
           Get-FileHash out\sdguard.sys -Algorithm SHA256 | Format-List
 
       - uses: actions/upload-artifact@v7
