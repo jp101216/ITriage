@@ -123,11 +123,13 @@ jobs:
           $deletes = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; Id = 23, 26 } -ErrorAction SilentlyContinue |
             Where-Object { $_.ToXml() -like '*microsoft shared\ink\hid.dll*' }
           if (-not $deletes) { throw "Sysmon didn't record the hid.dll delete (event 23 or 26)." }
-          "Sysmon recorded the delete as event $(@($deletes)[0].Id)"
-          $archive = Join-Path $env:SystemDrive 'SysmonArchive'
-          $kept = @(Get-ChildItem $archive -File -Force -ErrorAction SilentlyContinue)
-          "Sysmon's archive ($archive) holds $($kept.Count) file(s)"
-          if ($kept.Count -eq 0) { throw "Sysmon didn't keep a copy of the deleted hid.dll in $archive." }
+          $e = @($deletes)[0]
+          $data = ([xml]$e.ToXml()).Event.EventData.Data
+          $archived = ($data | Where-Object Name -eq 'Archived').'#text'
+          "Sysmon recorded the delete as event $($e.Id), Archived: $archived, Hashes: $(($data | Where-Object Name -eq 'Hashes').'#text')"
+          # 23 is "deleted and archived" (26 is logged only). The archive folder is
+          # SYSTEM-only, so the event's own field is the check, not a listing.
+          if ($e.Id -ne 23 -or $archived -ne 'true') { throw "Sysmon logged the delete but didn't keep a copy of hid.dll." }
 
       - name: Hunt after the cleanup (the events are what last)
         run: |
