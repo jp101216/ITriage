@@ -18,7 +18,8 @@ pub struct Battery {
 impl Battery {
     /// Full-charge capacity as a percentage of design capacity.
     pub fn health_pct(&self) -> Option<f64> {
-        (self.design > 0 && self.full > 0).then(|| self.full as f64 * 100.0 / self.design as f64)
+        (self.design > 0 && self.full > 0)
+            .then_some(self.full as f64 * 100.0 / self.design as f64)
     }
 
     /// "46.2 of 57.0 Wh".
