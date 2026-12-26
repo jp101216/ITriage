@@ -1453,3 +1453,7 @@ The notices are generated from `Cargo.lock` by
 [cargo-about](https://github.com/EmbarkStudios/cargo-about)), and CI fails
 when a dependency has changed without them. `about.toml` lists the licenses a
 dependency may have; one under any other license stops the script.
+
+---
+
+Part of [Sector 0 Cyber](https://sector0cyber.com)
