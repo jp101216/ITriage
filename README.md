@@ -1368,11 +1368,11 @@ Digital Signatures**, or with
 
 ## Verification status
 
-v0.13.0 passed 416 Linux core tests, 409 Windows core tests and 26 browser
+v0.13.1 passed 416 Linux core tests, 409 Windows core tests and 26 browser
 regression tests, along with workspace Clippy, smoke checks and installer
 builds on both platforms. The browser tests use simulated checks and repairs.
-The rows marked 0.13.0 below are what was run for this release, and the rows
-marked 0.12.0 for the one before; the earlier manual checks were performed
+v0.13.1 only updates libraries, so the rows marked 0.13.0 and 0.12.0 below are
+what was run for those releases; the earlier manual checks were performed
 through v0.7.0, and hardware and domain validation remain as noted.
 
 | What | How | Result |
